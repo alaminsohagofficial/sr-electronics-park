@@ -1,4 +1,3 @@
-```javascript
 const express = require('express');
 const cors = require('cors');
 const { Pool } = require('pg');
@@ -132,6 +131,83 @@ app.post('/api/transactions', async (req, res) => {
   }
 });
 
+// Apple Gadgets BD Payment Endpoint
+app.post('/api/payments/apple-gadgets-bd', async (req, res) => {
+  const {
+    account_id,
+    amount,
+    order_ref,
+    payment_method = 'Apple Gadgets BD',
+    note,
+    created_by,
+  } = req.body;
+
+  const numericAmount = Number(amount);
+  if (!account_id || !Number.isFinite(numericAmount) || numericAmount <= 0) {
+    return res.status(400).json({
+      error: 'Valid account_id and positive amount are required',
+    });
+  }
+
+  const referenceNote = [
+    'Apple Gadgets BD',
+    order_ref ? `Ref: ${order_ref}` : null,
+    note || null,
+  ]
+    .filter(Boolean)
+    .join(' | ');
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const accRes = await client.query(
+      'SELECT id, balance FROM accounts WHERE id = $1 FOR UPDATE',
+      [account_id]
+    );
+    if (accRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Account not found' });
+    }
+
+    const currentBalance = Number(accRes.rows[0].balance);
+    const updatedBalance = currentBalance + numericAmount;
+
+    await client.query('UPDATE accounts SET balance = $1 WHERE id = $2', [
+      updatedBalance,
+      account_id,
+    ]);
+
+    const txRes = await client.query(
+      `INSERT INTO transactions (account_id, transaction_type, amount, payment_method, reference_note, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING *`,
+      [
+        account_id,
+        'Deposit',
+        numericAmount,
+        payment_method,
+        referenceNote,
+        created_by || null,
+      ]
+    );
+
+    await client.query('COMMIT');
+    res.status(201).json({
+      success: true,
+      message: 'Apple Gadgets BD payment recorded.',
+      transaction: txRes.rows[0],
+      new_balance: updatedBalance,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('POST /api/payments/apple-gadgets-bd error:', err);
+    res.status(500).json({ error: 'Failed to record Apple Gadgets BD payment' });
+  } finally {
+    client.release();
+  }
+});
+
 // 3. Inventory
 app.get('/api/inventory', async (_req, res) => {
   try {
@@ -195,4 +271,4 @@ app.post('/api/customers', async (req, res) => {
 app.listen(PORT, () => {
   console.log(`S.R. Electronics Park API running on port ${PORT}`);
 });
-```
+    
